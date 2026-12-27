@@ -1,4 +1,7 @@
 {
+  "obs_overlay.capture_overlays": "请关闭 OBS 游戏捕获中的“捕获第三方叠加层”，以恢复本地显示。",
+  "obs_overlay.capture_pending": "隐藏层已暂停，请确认 OBS 游戏捕获已连接到此窗口。",
+  "obs_overlay.unavailable": "叠加层暂不可用，已在本地隐藏选中的界面元素。详情见游戏日志。",
   "modmenu.descriptionTranslation.obs_overlay": "通过把 HUD 元素变为叠加层的方式使其从 OBS 推流中隐藏。",
   "obs_overlay.failed_to_init": "OBS Overlay 初始化失败",
   "obs_overlay.config.title": "OBS Overlay 设置",

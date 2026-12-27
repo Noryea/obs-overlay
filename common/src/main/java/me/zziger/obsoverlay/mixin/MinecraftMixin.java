@@ -15,17 +15,21 @@ public class MinecraftMixin {
         OBSOverlay.initRender();
     }
 
-    @Inject(method = "resizeDisplay()V", at = @At("RETURN"))
-    private void onResolutionChanged(CallbackInfo ci) {
-        OverlayRenderer renderer = OBSOverlay.getRenderer();
-        if (renderer != null)
-            renderer.onResolutionChanged((Minecraft)(Object)this);
+    @Inject(method = "close()V", at = @At("HEAD"))
+    private void obs_overlay$close(CallbackInfo ci) {
+        OBSOverlay.closeRender();
     }
 
-    @Inject(method = "runTick(Z)V", at = @At("HEAD"))
-    private void onRender(boolean tick, CallbackInfo ci) {
+    @Inject(method = {"resizeDisplay()V", "runTick(Z)V"}, at = @At("HEAD"))
+    private void obs_overlay$discardPreviousFrame(CallbackInfo ci) {
         OverlayRenderer renderer = OBSOverlay.getRenderer();
-        if (renderer != null)
-            renderer.beginFrame();
+        if (renderer != null) renderer.discardFrame();
+    }
+
+    @Inject(method = "runTick(Z)V", at = @At(value = "INVOKE",
+            target = "Lcom/mojang/blaze3d/pipeline/RenderTarget;blitToScreen()V", shift = At.Shift.AFTER))
+    private void obs_overlay$prepareDisplay(CallbackInfo ci) {
+        OverlayRenderer renderer = OBSOverlay.getRenderer();
+        if (renderer != null) renderer.prepareDisplay();
     }
 }

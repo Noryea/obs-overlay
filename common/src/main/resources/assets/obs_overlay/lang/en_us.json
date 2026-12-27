@@ -1,4 +1,7 @@
 {
+  "obs_overlay.capture_overlays": "Turn off “Capture third-party overlays” in OBS Game Capture to see your private HUD again.",
+  "obs_overlay.capture_pending": "Private HUD paused. Check that OBS Game Capture is connected to this window.",
+  "obs_overlay.unavailable": "Overlay unavailable. Private HUD elements are hidden locally. See the game log.",
   "modmenu.descriptionTranslation.obs_overlay": "Hide HUD elements from OBS stream by making them an overlay.",
   "obs_overlay.failed_to_init": "OBS Overlay failed to initialize",
   "obs_overlay.config.title": "OBS Overlay Settings",

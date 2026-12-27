@@ -53,11 +53,9 @@ public class OBSOverlayConfig implements ConfigData {
         Gson gson = new GsonBuilder().setPrettyPrinting().create();
 
         if (Files.exists(configPath)) {
-            try {
-                BufferedReader reader = Files.newBufferedReader(configPath);
+            try (BufferedReader reader = Files.newBufferedReader(configPath)) {
                 OBSOverlayConfig ret = gson.fromJson(reader, OBSOverlayConfig.class);
-                reader.close();
-                INSTANCE = ret;
+                INSTANCE = ret != null ? ret : new OBSOverlayConfig();
             } catch (JsonParseException | IOException var4) {
                 OBSOverlay.LOGGER.error("Failed to load config", var4);
                 INSTANCE = new OBSOverlayConfig();
@@ -214,9 +212,9 @@ public class OBSOverlayConfig implements ConfigData {
 
                 try {
                     Files.createDirectories(configPath.getParent());
-                    BufferedWriter writer = Files.newBufferedWriter(configPath);
-                    gson.toJson(config, writer);
-                    writer.close();
+                    try (BufferedWriter writer = Files.newBufferedWriter(configPath)) {
+                        gson.toJson(config, writer);
+                    }
                 } catch (IOException e) {
                     OBSOverlay.LOGGER.error("Failed to save config", e);
                 }

@@ -1,4 +1,7 @@
 {
+  "obs_overlay.capture_overlays": "Отключите захват сторонних оверлеев в настройках захвата игры OBS.",
+  "obs_overlay.capture_pending": "Показ личных элементов приостановлен. Проверьте, захватывает ли OBS это окно игры.",
+  "obs_overlay.unavailable": "Оверлей недоступен. Личные элементы интерфейса скрыты и на вашем экране. См. журнал игры.",
   "modmenu.descriptionTranslation.obs_overlay": "Скройте элементы HUD из OBS стрима перенеся их в оверлей.",
   "obs_overlay.failed_to_init": "Не удалось инициализировать OBS Overlay",
   "obs_overlay.config.title": "Настройки OBS Overlay",

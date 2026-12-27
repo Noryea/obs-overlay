@@ -1,145 +1,168 @@
 package me.zziger.obsoverlay;
 
-import com.mojang.blaze3d.pipeline.RenderTarget;
-import com.mojang.blaze3d.pipeline.TextureTarget;
-import com.mojang.blaze3d.systems.CommandEncoder;
-import com.mojang.blaze3d.systems.RenderPass;
+import com.mojang.blaze3d.platform.Window;
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.textures.FilterMode;
-import com.mojang.blaze3d.textures.GpuTexture;
+import com.mojang.blaze3d.textures.GpuTextureView;
 import me.zziger.obsoverlay.component.IOverlayComponent;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.render.GuiRenderer;
 import net.minecraft.client.gui.render.state.GuiRenderState;
-import org.jetbrains.annotations.NotNull;
+import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.renderer.fog.FogRenderer;
+import net.minecraft.resources.Identifier;
+import org.lwjgl.glfw.GLFW;
 
 import java.io.Closeable;
-import java.util.OptionalInt;
 
-public class OverlayRenderer implements Closeable {
-    private boolean framebufferOverridden = false;
-    private OverlayFramebuffer overlayFramebuffer;
-
-    private final GuiRenderState overlayGuiState = new GuiRenderState();
-    private GuiGraphics overlayGuiGraphics;
+public final class OverlayRenderer implements Closeable {
+    private final OverlayHook.Handler swapHandler = this::renderFrame;
+    private final OverlayGuiState gui = new OverlayGuiState();
+    private final OverlayFramebuffer display = new OverlayFramebuffer();
+    private final OverlayFrame frame = new OverlayFrame();
+    private final ObsCaptureGuard capture = new ObsCaptureGuard();
+    private final int[] width = new int[1], height = new int[1];
+    private GuiGraphics graphics;
+    private OverlayGuiFactory owner;
+    private FogRenderer fog;
+    private GuiRenderer renderer;
+    private GpuTextureView lastCleanScene;
+    private long retryAfter;
+    private boolean closed;
 
     OverlayRenderer() {
+        RenderSystem.assertOnRenderThread();
         OverlayHook.init();
-        OverlayHook.subscribe(this::renderFrame);
-        initializeFramebuffers();
-    }
-
-    public void close() {
-        OverlayHook.unsubscribe(this::renderFrame);
-    }
-
-    private void initializeFramebuffers() {
-        Minecraft client = Minecraft.getInstance();
-        RenderTarget simpleFramebuffer = new TextureTarget("Overlay Target", client.getWindow().getWidth(), client.getWindow().getHeight(), true);
-        clearFramebuffer(simpleFramebuffer);
-        this.overlayFramebuffer = new OverlayFramebuffer(simpleFramebuffer);
-    }
-
-    private void markOverlayDirty() {
-        if (overlayFramebuffer == null) return;
-        overlayFramebuffer.dirty = true;
-    }
-
-    private static void clearFramebuffer(RenderTarget target) {
-        GpuTexture colorTexture = target.getColorTexture();
-        if (colorTexture == null) return;
-
-        CommandEncoder encoder = RenderSystem.getDevice().createCommandEncoder();
-        if (target.useDepth && target.getDepthTexture() != null) {
-            encoder.clearColorAndDepthTextures(colorTexture, 0, target.getDepthTexture(), 1.0);
-        } else {
-            encoder.clearColorTexture(colorTexture,0);
-        }
+        OverlayHook.subscribe(swapHandler);
     }
 
     public GuiRenderState getOverlayGuiState() {
-        return this.overlayGuiState;
-    }
-
-    public RenderTarget getGuiRenderTarget() {
-        if (this.framebufferOverridden && overlayFramebuffer != null) return overlayFramebuffer.object;
-        else return Minecraft.getInstance().getMainRenderTarget();
+        return gui;
     }
 
     public GuiGraphics getGuiGraphics() {
-        return this.overlayGuiGraphics;
+        return graphics != null ? graphics : DummyGuiGraphics.INSTANCE;
     }
 
-    public @NotNull GuiGraphics getGuiGraphics(IOverlayComponent component, GuiGraphics original) {
+    public GuiGraphics getGuiGraphics(IOverlayComponent component, GuiGraphics original) {
         if (!component.isOverlayEnabled()) return original;
-        if (component.isHidden()) return DummyGuiGraphics.INSTANCE;
-        GuiGraphics guiGraphics = getGuiGraphics();
-        return guiGraphics != null ? guiGraphics : original;
+        return component.isHidden() ? DummyGuiGraphics.INSTANCE : getGuiGraphics();
     }
 
-    public void beginDraw() {
-        if (overlayFramebuffer == null) return;
-        framebufferOverridden = true;
-        markOverlayDirty();
+    public void discardFrame() {
+        frame.begin(null);
+        graphics = null;
     }
 
-    public void endDraw() {
-        if (overlayFramebuffer == null) return;
-        framebufferOverridden = false;
-    }
-
-    public void onResolutionChanged(Minecraft client) {
-        if (overlayFramebuffer == null) return;
-        overlayFramebuffer.object.resize(
-                client.getWindow().getWidth(),
-                client.getWindow().getHeight()
-        );
-    }
-
-    private static void renderQuad(RenderTarget framebuffer) {
-        if (framebuffer.getColorTexture() == null) return;
-
-        Minecraft minecraft = Minecraft.getInstance();
-        RenderTarget mainTarget = minecraft.getMainRenderTarget();
-        if (mainTarget.getColorTextureView() == null) return;
-
-        try (RenderPass renderPass = RenderSystem.getDevice().createCommandEncoder().createRenderPass(
-                () -> "Overlay Composite",
-                mainTarget.getColorTextureView(),
-                OptionalInt.empty()
-        )) {
-//            renderPass.setPipeline(RenderPipelines.ENTITY_OUTLINE_BLIT);
-            renderPass.setPipeline(OverlayPipelines.OVERLAY_COMPOSITE);
-            RenderSystem.bindDefaultUniforms(renderPass);
-            renderPass.bindTexture(
-                    "InSampler",
-                    framebuffer.getColorTextureView(),
-                    RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST)
-            );
-            renderPass.draw(0, 3);
+    public void beginFrame(OverlayGuiFactory factory, FogRenderer fog) {
+        discardFrame();
+        if (closed || (retryAfter != 0 && System.nanoTime() - retryAfter < 0)) return;
+        try {
+            if (owner != factory) {
+                resetRenderer();
+                owner = factory;
+            }
+            var surface = OverlayFrame.Surface.current();
+            if (surface == null) return;
+            var client = Minecraft.getInstance();
+            var window = client.getWindow();
+            this.fog = fog;
+            gui.reset();
+            graphics = new GuiGraphics(client, gui, (int) client.mouseHandler.getScaledXPos(window),
+                    (int) client.mouseHandler.getScaledYPos(window));
+            frame.begin(surface);
+            if (OBSOverlayConfig.get().showTestIcon) {
+                graphics.blitSprite(RenderPipelines.GUI_TEXTURED, Identifier.withDefaultNamespace("icon/checkmark"), 0, 0, 16, 16);
+            }
+        } catch (Throwable failure) {
+            failFrame(failure);
         }
-        // Update swap chain presentation to display the composited frame
-        RenderSystem.getDevice().createCommandEncoder().presentTexture(mainTarget.getColorTextureView());
     }
 
-    public void beginFrame() {
-        if (overlayFramebuffer == null) return;
-        clearFramebuffer(overlayFramebuffer.object);
-        resetGuiExtraction();
+    /** The public image has already been blitted. Only the private copy is modified here. */
+    public void prepareDisplay() {
+        lastCleanScene = null;
+        var scene = frame.building();
+        if (scene == null) return;
+        try {
+            if (!scene.equals(OverlayFrame.Surface.current()) || !scene.modeApplied() || !gui.hasContent()
+                    || !capture.prepare(scene)) return;
+            try (GlDrawScope ignored = new GlDrawScope()) {
+                if (renderer == null) renderer = owner.obs_overlay$createGuiRenderer(gui);
+                display.copyScene(scene);
+                try (GuiRenderScope scope = new GuiRenderScope(display)) {
+                    if (!gui.render(renderer, fog.getBuffer(FogRenderer.FogMode.NONE), display)) return;
+                }
+            }
+            frame.commit(scene);
+        } catch (Throwable failure) {
+            failFrame(failure);
+        }
     }
 
-    private void resetGuiExtraction() {
-        Minecraft minecraft = Minecraft.getInstance();
-        int mouseX = (int) minecraft.mouseHandler.getScaledXPos(minecraft.getWindow());
-        int mouseY = (int) minecraft.mouseHandler.getScaledYPos(minecraft.getWindow());
-
-        this.overlayGuiState.reset();
-        this.overlayGuiGraphics = new GuiGraphics(minecraft, overlayGuiState, mouseX, mouseY);
+    /** Fullscreen changes may issue an extra swap with no game blit in between. */
+    public void beforeWindowSwap(Window window) {
+        if (lastCleanScene == null || window != Minecraft.getInstance().getWindow()
+                || GLFW.glfwGetCurrentContext() != window.handle()) return;
+        try {
+            var main = Minecraft.getInstance().getMainRenderTarget();
+            if (main != null && main.getColorTextureView() == lastCleanScene && !lastCleanScene.isClosed()) {
+                main.blitToScreen();
+            } else {
+                GlDrawScope.clearBackBuffer();
+            }
+            lastCleanScene = null;
+        } catch (Throwable failure) {
+            failFrame(failure);
+        }
     }
 
-    public void renderFrame() {
-        if (overlayFramebuffer == null || !overlayFramebuffer.dirty) return;
-        overlayFramebuffer.dirty = false;
-        renderQuad(overlayFramebuffer.object);
+    private void renderFrame() {
+        var scene = frame.consume();
+        if (scene == null) return;
+        try {
+            // GLFW polls events between the public blit and this callback.
+            long window = scene.window();
+            if (GLFW.glfwGetCurrentContext() != window || !scene.equals(OverlayFrame.Surface.current())) return;
+            GLFW.glfwGetFramebufferSize(window, width, height);
+            if (width[0] != scene.width() || height[0] != scene.height()
+                    || !scene.modeApplied() || !capture.unchanged(scene)) return;
+            lastCleanScene = scene.color();
+            display.blitToScreen();
+            retryAfter = 0;
+        } catch (Throwable failure) {
+            failFrame(failure);
+        }
+    }
+
+    private void failFrame(Throwable failure) {
+        resetRenderer();
+        if (retryAfter == 0) {
+            OBSOverlay.LOGGER.error("Overlay drawing failed. Private HUD suppressed until recovery", failure);
+            OBSOverlay.warnUnavailable();
+        }
+        retryAfter = System.nanoTime() + 2_000_000_000L;
+    }
+
+    private void resetRenderer() {
+        discardFrame();
+        try {
+            if (renderer != null) renderer.close();
+        } catch (Exception e) {
+            OBSOverlay.LOGGER.warn("Failed to close overlay renderer", e);
+        } finally {
+            renderer = null;
+            display.close();
+        }
+    }
+
+    @Override
+    public void close() {
+        if (closed) return;
+        closed = true;
+        OverlayHook.unsubscribe(swapHandler);
+        lastCleanScene = null;
+        capture.close();
+        resetRenderer();
     }
 }

@@ -19,31 +19,31 @@ dependencies {
 
 ## Usage
 
-Most of the API is accessible through `me.zziger.obsoverlay.OverlayRenderer` and `me.zziger.obsoverlay.component.OverlayComponentRegistry` classes.
+Use `OBSOverlay.getAPI()` for drawing and `OverlayComponentRegistry` for registration.
+
 ### Drawing to an overlay
 
-In order to draw your own HUD components to the overlay, you need to wrap your rendering code with following methods:
+During GUI extraction, ask for the graphics object for your component on each draw.
 
 ```java
-OBSOverlay.getAPI().beginDraw();
-// Your rendering code here
-OBSOverlay.getAPI().endDraw();
+GuiGraphics target = OBSOverlay.getAPI().getGuiGraphics(component, graphics);
+target.drawString(font, "Private HUD", 8, 8, 0xFFFFFFFF);
 ```
 
-This internally swaps the framebuffer to a custom one, that will be rendered at a later stage.\
-Beware that since rendering is happening into a custom framebuffer, you might have some issues when using custom blending options.
+For content that must always be private, use `OBSOverlay.getAPI().getOverlayGuiGraphics()`.
+The API suppresses private draws when the overlay is unavailable. Keep the returned
+`GuiGraphics` local to the current frame and draw only through it.
 
 ### Adding your own HUD components to settings
 
 You can extend list of components that are displayed in mod settings.\
 To achieve that you can use `OverlayComponentRegistry.registerComponents` method.
 
-Creating an instance of DefaultOverlayComponent would store state of the component in OBS Overlay config. If you wish to store the data in your own config, you can implement `OverlayComponent` interface or extend from a `DefaultOverlayComponent`  class.\
-If you have your own `OverlayComponent` class you can pass it to `beginDraw`/`endDraw` to automatically decide whether switch to a overlay framebuffer needed, or whether component should be hidden completely.\
+Extend `DefaultOverlayComponent` to use the mod's configuration or implement `IOverlayComponent` to manage settings yourself.
 
 You will also need to define `obs_overlay.component.your_component_id` and `obs_overlay.component.your_component_id.tooltip` localization keys.
 
-For example check [ChatHudMixin](common/src/main/java/me/zziger/obsoverlay/mixin/components/ChatHudMixin.java) and [DefaultOverlayComponent](common/src/main/java/me/zziger/obsoverlay/component/DefaultOverlayComponent.java).
+See [ChatHudMixin](common/src/main/java/me/zziger/obsoverlay/mixin/components/ChatHudMixin.java) and [DefaultOverlayComponent](common/src/main/java/me/zziger/obsoverlay/component/type/DefaultOverlayComponent.java).
 
 ### Adding your own overlayable screens to settings
 

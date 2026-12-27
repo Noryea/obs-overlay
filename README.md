@@ -22,19 +22,11 @@ At the moment only **Windows** is supported.
 
 ## Features
 
-This mod lets you hide any combination of the following components:
-
-### In-world elements
-
-- Text on signs
-- Maps
-- Chests
-- Banner patterns
-- Beacon
+On Minecraft 1.21.11 you can hide the HUD components and screens below. World elements
+such as name tags, signs, maps, chests, banners and beacon beams remain visible.
 
 ### HUD elements
 
-- Name tags
 - Debug menu (F3)
 - Chat (excluding input bar)
 - Chat input bar
@@ -58,8 +50,19 @@ Additionally this mod lets you hide any combination of the following *screens*:
 By default only Debug menu (F3) is hidden.
 
 > [!WARNING]
-> There is a possibility OBS might capture the HUD if started before game. If you hide any confidential information, make sure to double-check that it's not visible in the stream.<br><br>
-> For additional safety you can enable test icon, which is displayed all the time and should not be visible on stream. It should let you check if the mod is working correctly.<br><br>
+> Use **Game Capture** in OBS with **Capture third-party overlays** turned off.
+> Display Capture, Window Capture and screenshots may include the HUD.
+> Before streaming, enable the test icon and confirm it appears in the game and stays out of
+> the OBS preview. Repeat this check after changing capture sources, resolution or fullscreen mode.
+> Verify the actual HUD components you use, especially if OBS was already capturing at startup.
+>
+> On some hybrid GPUs, resizing or switching to fullscreen can move OBS capture from OpenGL
+> to a later Direct3D pass that includes the local HUD. OBS Overlay pauses private draws and
+> requests a new capture texture for this game. The HUD returns when the OpenGL capture
+> matches the game window. OBS may briefly show a black frame while reconnecting.
+> If the HUD stays hidden locally, check the Game Capture settings and the game log.
+> If the overlay fails to initialize, check the game log and restart the client.
+>
 > **I am not responsible for any confidential information accidentally shown on stream.**
 
 ## Usage

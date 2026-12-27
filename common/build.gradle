@@ -2,10 +2,6 @@ architectury {
     common rootProject.enabled_platforms.split(',')
 }
 
-loom {
-    accessWidenerPath = file("src/main/resources/obs_overlay.accesswidener")
-}
-
 dependencies {
     // We depend on Fabric Loader here to use the Fabric @Environment annotations,
     // which get remapped to the correct annotations on each platform.
@@ -17,4 +13,13 @@ dependencies {
     }
 
     modCompileOnlyApi("maven.modrinth:immediatelyfast:$rootProject.immediatelyfast_version-fabric")
+
+    testImplementation "org.junit.jupiter:junit-jupiter:5.13.4"
+    testRuntimeOnly "org.junit.platform:junit-platform-launcher:1.13.4"
+}
+
+test {
+    useJUnitPlatform()
+    workingDir layout.buildDirectory.dir("test-run")
+    doFirst { workingDir.mkdirs() }
 }

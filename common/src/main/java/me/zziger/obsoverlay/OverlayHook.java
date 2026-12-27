@@ -1,104 +1,133 @@
 package me.zziger.obsoverlay;
 
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.sun.jna.Function;
 import com.sun.jna.Native;
+import com.sun.jna.Platform;
 import com.sun.jna.Pointer;
 import com.sun.jna.ptr.PointerByReference;
 import me.zziger.obsoverlay.error.OverlayHookException;
 import me.zziger.obsoverlay.modules.Kernel32;
 import me.zziger.obsoverlay.modules.MinHook;
-import org.apache.commons.io.IOUtils;
+import org.lwjgl.opengl.WGL;
 
-import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.util.ArrayList;
+import java.util.Objects;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 
+public final class OverlayHook {
+    private static final Dispatcher DISPATCHER = new Dispatcher();
+    // JNA holds callbacks weakly. The trampoline and its callback must outlive all renderers.
+    private static final MinHook.wglSwapBuffers CALLBACK = OverlayHook::onSwap;
+    private static volatile MinHook.wglSwapBuffers original;
+    private static MinHook library;
+    private static boolean installed;
 
-public class OverlayHook {
-    private static boolean libraryInitialized = false;
-    private static PointerByReference reference;
-    private static final ArrayList<Handler> handlerList = new ArrayList<>();
-    private static MinHook minHook;
+    private OverlayHook() {}
 
+    @FunctionalInterface
     public interface Handler {
         void run();
     }
 
     public static void subscribe(Handler handler) {
-        handlerList.add(handler);
+        DISPATCHER.handlers.addIfAbsent(Objects.requireNonNull(handler));
     }
 
     public static void unsubscribe(Handler handler) {
-        handlerList.remove(handler);
+        DISPATCHER.handlers.remove(handler);
     }
 
-    public static MinHook getMinHook() {
-        if (minHook == null) return minHook = Native.load("MinHook", MinHook.class);
-        return minHook;
-    }
-
-    public static void init() {
-        if (libraryInitialized) return;
-        initLibrary();
-        initHook();
-        libraryInitialized = true;
-    }
-
-    private static void initLibrary() {
-        if (!System.getProperty("os.name").toLowerCase().contains("win")) {
-            throw new OverlayHookException("OBS Overlay is only supported on Windows");
+    public static synchronized MinHook getMinHook() {
+        if (library != null) return library;
+        if (!Platform.isWindows() || !Platform.isIntel()) {
+            throw new OverlayHookException("OBS Overlay requires x86 or x64 Windows");
         }
-
-        String arch = System.getProperty("os.arch").toLowerCase();
-
-        if (arch.contains("aarch")) {
-            throw new OverlayHookException("OBS Overlay is only supported on x64 and x86 systems");
-        }
-
-        boolean is64 = arch.equals("x86_64") || arch.equals("amd64") || arch.equals("x64") || arch.equals("ia64");
-        InputStream libFile = OBSOverlay.class.getResourceAsStream(is64 ? "/lib/MinHook.x64.dll" : "/lib/MinHook.x86.dll");
-        if (libFile == null) {
-            throw new OverlayHookException("Failed to get MinHook dll");
-        }
-
-        File nativeDir = OverlayEnvironment.getGameFolder().resolve("native").toFile();
-        File copyLibFile = new File(nativeDir, "MinHook.dll");
-        nativeDir.mkdir();
-
+        String file = Platform.is64Bit() ? "/lib/MinHook.x64.dll" : "/lib/MinHook.x86.dll";
         try {
-            FileOutputStream fos = new FileOutputStream(copyLibFile);
-            copyLibFile.createNewFile();
-            IOUtils.copy(libFile, fos);
-            fos.close();
+            var dll = Native.extractFromResourcePath(file, OverlayHook.class.getClassLoader());
+            if (dll == null) throw new OverlayHookException("JNA library extraction is disabled");
+            library = Native.load(dll.getAbsolutePath(), MinHook.class);
+            return library;
         } catch (IOException e) {
-            throw new OverlayHookException("Failed to copy dependency dll");
+            throw new OverlayHookException("Unable to extract " + file, e);
         }
-
-        System.setProperty("jna.library.path", nativeDir.getAbsolutePath());
-        OBSOverlay.LOGGER.info("Copied dependency DLL successfully");
     }
 
-    private static void initHook() {
+    public static synchronized void init() {
+        if (installed) return;
+        MinHook library = getMinHook();
         Pointer module = Kernel32.INSTANCE.GetModuleHandleA("opengl32.dll");
+        if (module == null) throw new OverlayHookException("OpenGL is not loaded");
         Pointer proc = Kernel32.INSTANCE.GetProcAddress(module, "wglSwapBuffers");
+        if (proc == null) throw new OverlayHookException("wglSwapBuffers is unavailable");
 
+        int status = library.MH_Initialize();
+        if (status != MinHook.MH_ERROR_ALREADY_INITIALIZED) check("MH_Initialize", status);
+
+        PointerByReference reference = new PointerByReference();
+        check("MH_CreateHook", library.MH_CreateHook(proc, CALLBACK, reference));
         try {
-            MinHook minhook = getMinHook();
-            minhook.MH_Initialize();
-            reference = new PointerByReference();
-
-            minhook.MH_CreateHook(proc, (hDc) -> {
-                handlerList.forEach(Handler::run);
-                Function origFunction = Function.getFunction(reference.getValue(), Function.ALT_CONVENTION);
-                return (boolean) origFunction.invoke(Boolean.class, new Object[]{hDc});
-            }, reference);
-            minhook.MH_EnableHook(proc);
-        } catch (Exception e) {
-            OBSOverlay.LOGGER.error("Failed to initialize MinHook");
-            throw e;
+            Pointer trampoline = reference.getValue();
+            if (trampoline == null) throw new OverlayHookException("Missing original wglSwapBuffers");
+            Function swap = Function.getFunction(trampoline, Function.ALT_CONVENTION);
+            // A callback can arrive as soon as the hook is enabled.
+            original = dc -> swap.invokeInt(new Object[]{dc}) != 0;
+            check("MH_EnableHook", library.MH_EnableHook(proc));
+            installed = true;
+        } finally {
+            if (!installed) {
+                int removal = library.MH_RemoveHook(proc);
+                if (removal != MinHook.MH_OK) OBSOverlay.LOGGER.warn("MH_RemoveHook failed ({})", removal);
+            }
         }
     }
 
+    private static void check(String name, int status) {
+        if (status != MinHook.MH_OK) throw new OverlayHookException(name + " failed (" + status + ")");
+    }
+
+    private static boolean onSwap(Pointer dc) {
+        boolean draw = false;
+        try {
+            draw = dc != null && RenderSystem.isOnRenderThread() && Pointer.nativeValue(dc) == WGL.wglGetCurrentDC();
+        } catch (Throwable failure) {
+            DISPATCHER.logOnce(failure);
+        }
+        try {
+            return draw ? DISPATCHER.swap(dc, original) : original.callback(dc);
+        } catch (Throwable failure) {
+            DISPATCHER.logOnce(failure);
+            return false;
+        }
+    }
+
+    static final class Dispatcher {
+        final CopyOnWriteArrayList<Handler> handlers = new CopyOnWriteArrayList<>();
+        private final ThreadLocal<Boolean> active = ThreadLocal.withInitial(() -> false);
+        private final AtomicBoolean logged = new AtomicBoolean();
+
+        boolean swap(Pointer dc, MinHook.wglSwapBuffers swap) {
+            if (active.get() || handlers.isEmpty()) return swap.callback(dc);
+            active.set(true);
+            try {
+                for (Handler handler : handlers) {
+                    try {
+                        handler.run();
+                    } catch (Throwable failure) {
+                        logOnce(failure);
+                    }
+                }
+                // Even an empty, invalidated or failed overlay must advance the game's swap.
+                return swap.callback(dc);
+            } finally {
+                active.set(false);
+            }
+        }
+
+        private void logOnce(Throwable failure) {
+            if (logged.compareAndSet(false, true)) OBSOverlay.LOGGER.error("Overlay swap failed", failure);
+        }
+    }
 }

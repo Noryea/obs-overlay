@@ -18,18 +18,16 @@ public final class OBSOverlay {
         return Identifier.fromNamespaceAndPath(MOD_ID, path);
     }
 
-    private static OverlayRenderer renderer = null;
-    private static IOverlayAPI api = new DummyOverlayAPI();
-    private static boolean initialized = false;
+    private static final IOverlayAPI FALLBACK = new DummyOverlayAPI();
+    private static OverlayRenderer renderer;
+    private static IOverlayAPI api = FALLBACK;
 
     public static boolean getIsInitialized() {
-        return initialized;
+        return renderer != null;
     }
 
     /**
-     * This method can be invoked even if mode is not initialized.
-     * Call this method each time you need the API, do not cache the result.
-     * If the library is not initialized - it will return a dummy API instance, which does nothing
+     * Get this on each draw. The fallback suppresses private HUDs during startup or a render failure.
      * @return API instance
      */
     public static IOverlayAPI getAPI() {
@@ -52,16 +50,29 @@ public final class OBSOverlay {
     }
 
     public static void initRender() {
+        if (renderer != null) return;
         try {
             renderer = new OverlayRenderer();
             api = new NormalOverlayAPI(renderer);
-            initialized = true;
         } catch (Throwable e) {
+            closeRender();
             LOGGER.error("Failed to initialize OBS Overlay render", e);
-            OverlayUtils.showToast(Component.literal("Failed to initialize OBS Overlay"), Component.literal(e.getMessage()));
-
-            renderer = null;
-            api = new DummyOverlayAPI();
+            warnUnavailable();
         }
+    }
+
+    static void warnUnavailable() {
+        try {
+            OverlayUtils.showToast(Component.literal("OBS Overlay"), Component.translatable("obs_overlay.unavailable"));
+        } catch (RuntimeException e) {
+            LOGGER.warn("Could not display the overlay warning", e);
+        }
+    }
+
+    public static void closeRender() {
+        OverlayRenderer current = renderer;
+        renderer = null;
+        api = FALLBACK;
+        if (current != null) current.close();
     }
 }

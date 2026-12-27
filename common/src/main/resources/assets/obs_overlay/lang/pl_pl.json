@@ -1,4 +1,7 @@
 {
+  "obs_overlay.capture_overlays": "Wyłącz przechwytywanie nakładek innych firm w źródle Przechwytywanie gry w OBS.",
+  "obs_overlay.capture_pending": "Prywatny interfejs wstrzymany. Sprawdź, czy OBS przechwytuje to okno gry.",
+  "obs_overlay.unavailable": "Nakładka jest niedostępna. Prywatne elementy interfejsu ukryto też lokalnie. Sprawdź dziennik gry.",
   "modmenu.descriptionTranslation.obs_overlay": "Ukryj elementy HUD ze streamu OBS, przenosząc je do nakładki.",
   "obs_overlay.failed_to_init": "Nie udało się zainicjować nakładki OBS",
   "obs_overlay.config.title": "Ustawienia nakładki OBS",

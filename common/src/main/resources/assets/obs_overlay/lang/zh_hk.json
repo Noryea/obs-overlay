@@ -1,4 +1,7 @@
 {
+  "obs_overlay.capture_overlays": "請關閉 OBS 遊戲擷取的「擷取第三方覆蓋層」，以恢復本機顯示。",
+  "obs_overlay.capture_pending": "已暫停顯示隱藏層，請確認 OBS 遊戲擷取已連接至此視窗。",
+  "obs_overlay.unavailable": "覆蓋層暫時無法使用，已在本機隱藏選取的介面元素。詳情請查看遊戲記錄。",
   "modmenu.descriptionTranslation.obs_overlay": "透過把 HUD 元素變為疊加層嘅方式使其從 OBS 推流中隱藏。",
   "obs_overlay.failed_to_init": "OBS Overlay 初始化失敗",
   "obs_overlay.config.title": "OBS Overlay 設定",
