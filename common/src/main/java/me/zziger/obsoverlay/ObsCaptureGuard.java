@@ -71,7 +71,7 @@ final class ObsCaptureGuard implements AutoCloseable {
         }
         if (warning != status && (status == Status.CAPTURE_OVERLAYS || now - waitingSince >= 3_000_000_000L)) {
             warning = status;
-            OBSOverlay.LOGGER.warn("Local HUD paused while OBS Game Capture is unsafe ({})", status);
+            OBSOverlay.LOGGER.warn("Private overlays paused while OBS Game Capture is unsafe ({})", status);
             String key = status == Status.CAPTURE_OVERLAYS ? "obs_overlay.capture_overlays" : "obs_overlay.capture_pending";
             OverlayUtils.showToast(Component.literal("OBS Overlay"), Component.translatable(key));
         }
@@ -79,8 +79,14 @@ final class ObsCaptureGuard implements AutoCloseable {
     }
 
     boolean unchanged(Surface scene) {
-        return info == null || (info.getInt(MAP_ID) == preparedMap && check(info,
-                GLFWNativeWin32.glfwGetWin32Window(scene.window()), scene.width(), scene.height()) == Status.READY);
+        // Attaching between the clean blit and SwapBuffers must not authorize a local image.
+        if (info == null) return !active();
+        if (!active()) {
+            close();
+            return false;
+        }
+        return info.getInt(MAP_ID) == preparedMap && check(info,
+                GLFWNativeWin32.glfwGetWin32Window(scene.window()), scene.width(), scene.height()) == Status.READY;
     }
 
     // The OBS hook releases its capture texture and signals its own restart on the

@@ -9,7 +9,7 @@ import org.lwjgl.opengl.GL30;
 /**
  * Blaze3D passes change the viewport, scissor box and fixed-function state, and finish
  * with FBO 0 bound. Restore through GlStateManager so its cache agrees with the driver.
- * Only used when there is actual HUD work. No texture readback or GPU fence is needed.
+ * Only used for local work. No texture readback or GPU fence is needed.
  */
 final class GlDrawScope implements AutoCloseable {
     private final int readTarget = GlStateManager.getFrameBuffer(GL30.GL_READ_FRAMEBUFFER);

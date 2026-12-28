@@ -8,21 +8,14 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.resources.Identifier;
 
 public abstract class DefaultOverlayComponent implements IOverlayComponent {
-    private final Identifier id;
+    private final String id;
     private final boolean canAutoHide;
     private final boolean defaultOverlay;
 
-    private boolean overlay;
-    private boolean autoHide;
-
     public DefaultOverlayComponent(Identifier id, boolean defaultOverlay, boolean canAutoHide) {
-        this.id = id;
+        this.id = id.toLanguageKey();
         this.canAutoHide = canAutoHide;
         this.defaultOverlay = defaultOverlay;
-
-        OBSOverlayConfig config = OBSOverlayConfig.get();
-        overlay = config.overlayComponents.getOrDefault(getId(), defaultOverlay);
-        autoHide = canAutoHide ? config.autoHideComponents.getOrDefault(getId(), true) : false;
     }
 
     @Override
@@ -32,7 +25,7 @@ public abstract class DefaultOverlayComponent implements IOverlayComponent {
 
     @Override
     public String getId() {
-        return id.toLanguageKey();
+        return id;
     }
 
     @Override
@@ -42,24 +35,22 @@ public abstract class DefaultOverlayComponent implements IOverlayComponent {
 
     @Override
     public boolean isOverlayEnabled() {
-        return this.overlay;
+        return OBSOverlayConfig.get().overlayComponents.getOrDefault(getId(), defaultOverlay);
     }
 
     @Override
     public void setOverlayEnabled(boolean value) {
-        this.overlay = value;
         OBSOverlayConfig.get().overlayComponents.put(getId(), value);
     }
 
     @Override
     public boolean isAutoHideEnabled() {
-        return canAutoHide && autoHide;
+        return canAutoHide && OBSOverlayConfig.get().autoHideComponents.getOrDefault(getId(), true);
     }
 
     @Override
     public void setAutoHideEnabled(boolean value) {
         if (!canAutoHide) return;
-        this.autoHide = value;
         OBSOverlayConfig.get().autoHideComponents.put(getId(), value);
     }
 

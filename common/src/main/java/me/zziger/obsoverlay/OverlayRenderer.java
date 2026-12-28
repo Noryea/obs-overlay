@@ -19,6 +19,7 @@ public final class OverlayRenderer implements Closeable {
     private final OverlayHook.Handler swapHandler = this::renderFrame;
     private final OverlayGuiState gui = new OverlayGuiState();
     private final OverlayFramebuffer display = new OverlayFramebuffer();
+    private final WorldOverlay world = new WorldOverlay(display);
     private final OverlayFrame frame = new OverlayFrame();
     private final ObsCaptureGuard capture = new ObsCaptureGuard();
     private final int[] width = new int[1], height = new int[1];
@@ -50,8 +51,18 @@ public final class OverlayRenderer implements Closeable {
     }
 
     public void discardFrame() {
+        world.discard();
         frame.begin(null);
         graphics = null;
+    }
+
+    /** A resource generation can change without changing any window dimension. */
+    public void invalidateResources() {
+        if (!closed) resetRenderer();
+    }
+
+    WorldOverlay world() {
+        return frame.building() == null ? null : world;
     }
 
     public void beginFrame(OverlayGuiFactory factory, FogRenderer fog) {
@@ -64,13 +75,22 @@ public final class OverlayRenderer implements Closeable {
             }
             var surface = OverlayFrame.Surface.current();
             if (surface == null) return;
+            this.fog = fog;
+            frame.begin(surface);
+            world.begin(surface);
+        } catch (Throwable failure) {
+            failFrame(failure);
+        }
+    }
+
+    public void beginGui() {
+        if (frame.building() == null) return;
+        try {
             var client = Minecraft.getInstance();
             var window = client.getWindow();
-            this.fog = fog;
             gui.reset();
             graphics = new GuiGraphics(client, gui, (int) client.mouseHandler.getScaledXPos(window),
                     (int) client.mouseHandler.getScaledYPos(window));
-            frame.begin(surface);
             if (OBSOverlayConfig.get().showTestIcon) {
                 graphics.blitSprite(RenderPipelines.GUI_TEXTURED, Identifier.withDefaultNamespace("icon/checkmark"), 0, 0, 16, 16);
             }
@@ -85,13 +105,18 @@ public final class OverlayRenderer implements Closeable {
         var scene = frame.building();
         if (scene == null) return;
         try {
-            if (!scene.equals(OverlayFrame.Surface.current()) || !scene.modeApplied() || !gui.hasContent()
-                    || !capture.prepare(scene)) return;
-            try (GlDrawScope ignored = new GlDrawScope()) {
-                if (renderer == null) renderer = owner.obs_overlay$createGuiRenderer(gui);
-                display.copyScene(scene);
-                try (GuiRenderScope scope = new GuiRenderScope(display)) {
-                    if (!gui.render(renderer, fog.getBuffer(FogRenderer.FogMode.NONE), display)) return;
+            boolean hasGui = graphics != null && gui.hasContent();
+            boolean hasWorld = world.finish(hasGui);
+            if ((!hasWorld && !hasGui) || !scene.equals(OverlayFrame.Surface.current())
+                    || !world.current() || !scene.modeApplied() || !capture.prepare(scene)) return;
+            if (hasGui) {
+                try (GlDrawScope ignored = new GlDrawScope()) {
+                    if (renderer == null) renderer = owner.obs_overlay$createGuiRenderer(gui);
+                    if (!hasWorld) display.copyColor(scene.color());
+                    display.clearDepth();
+                    try (RenderTargetScope scope = new RenderTargetScope(display, true)) {
+                        if (!gui.render(renderer, fog.getBuffer(FogRenderer.FogMode.NONE), display) && !hasWorld) return;
+                    }
                 }
             }
             frame.commit(scene);
@@ -126,7 +151,7 @@ public final class OverlayRenderer implements Closeable {
             if (GLFW.glfwGetCurrentContext() != window || !scene.equals(OverlayFrame.Surface.current())) return;
             GLFW.glfwGetFramebufferSize(window, width, height);
             if (width[0] != scene.width() || height[0] != scene.height()
-                    || !scene.modeApplied() || !capture.unchanged(scene)) return;
+                    || !world.current() || !scene.modeApplied() || !capture.unchanged(scene)) return;
             lastCleanScene = scene.color();
             display.blitToScreen();
             retryAfter = 0;
@@ -138,7 +163,7 @@ public final class OverlayRenderer implements Closeable {
     private void failFrame(Throwable failure) {
         resetRenderer();
         if (retryAfter == 0) {
-            OBSOverlay.LOGGER.error("Overlay drawing failed. Private HUD suppressed until recovery", failure);
+            OBSOverlay.LOGGER.error("Overlay drawing failed. Private content suppressed until recovery", failure);
             OBSOverlay.warnUnavailable();
         }
         retryAfter = System.nanoTime() + 2_000_000_000L;
@@ -152,7 +177,13 @@ public final class OverlayRenderer implements Closeable {
             OBSOverlay.LOGGER.warn("Failed to close overlay renderer", e);
         } finally {
             renderer = null;
-            display.close();
+            try {
+                world.close();
+            } catch (Exception e) {
+                OBSOverlay.LOGGER.warn("Failed to close world overlay resources", e);
+            } finally {
+                display.close();
+            }
         }
     }
 

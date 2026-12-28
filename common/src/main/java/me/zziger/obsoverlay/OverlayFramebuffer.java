@@ -4,10 +4,14 @@ import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.textures.GpuTextureView;
 
-/** Draw the private GUI straight onto a GPU copy of the finished public image. */
+/** Owned local attachment pair. No GPU readback or shared depth writes. */
 final class OverlayFramebuffer extends RenderTarget implements AutoCloseable {
     OverlayFramebuffer() {
-        super("OBS Overlay Display", true);
+        this(true);
+    }
+
+    OverlayFramebuffer(boolean depth) {
+        super("OBS Overlay Display", depth);
     }
 
     static boolean usable(GpuTextureView view, int width, int height) {
@@ -15,14 +19,21 @@ final class OverlayFramebuffer extends RenderTarget implements AutoCloseable {
                 && view.getWidth(0) == width && view.getHeight(0) == height;
     }
 
-    void copyScene(OverlayFrame.Surface scene) {
-        if (!usable(getColorTextureView(), scene.width(), scene.height())
-                || !usable(getDepthTextureView(), scene.width(), scene.height())) {
-            resize(scene.width(), scene.height());
+    void ensureSize(int width, int height) {
+        if (!usable(getColorTextureView(), width, height)
+                || (useDepth && !usable(getDepthTextureView(), width, height))) {
+            resize(width, height);
         }
-        var encoder = RenderSystem.getDevice().createCommandEncoder();
-        encoder.copyTextureToTexture(scene.color().texture(), getColorTexture(), 0, 0, 0, 0, 0, width, height);
-        encoder.clearDepthTexture(getDepthTexture(), 1.0);
+    }
+
+    void copyColor(GpuTextureView source) {
+        ensureSize(source.getWidth(0), source.getHeight(0));
+        RenderSystem.getDevice().createCommandEncoder().copyTextureToTexture(
+                source.texture(), getColorTexture(), 0, 0, 0, 0, 0, width, height);
+    }
+
+    void clearDepth() {
+        RenderSystem.getDevice().createCommandEncoder().clearDepthTexture(getDepthTexture(), 1.0);
     }
 
     @Override

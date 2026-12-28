@@ -1,9 +1,8 @@
 package me.zziger.obsoverlay;
 
-
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-import com.google.gson.JsonParseException;
+import com.google.gson.JsonObject;
 import me.shedaniel.autoconfig.ConfigData;
 import me.shedaniel.autoconfig.annotation.Config;
 import me.shedaniel.clothconfig2.api.ConfigBuilder;
@@ -12,7 +11,9 @@ import me.shedaniel.clothconfig2.api.ConfigEntryBuilder;
 import me.shedaniel.clothconfig2.api.Requirement;
 import me.shedaniel.clothconfig2.gui.entries.BooleanListEntry;
 import me.shedaniel.clothconfig2.impl.builders.SubCategoryBuilder;
+import me.zziger.obsoverlay.component.AllDefaultOverlayComponents;
 import me.zziger.obsoverlay.component.OverlayComponentRegistry;
+import me.zziger.obsoverlay.component.type.WorldOverlayComponent;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
@@ -21,11 +22,10 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 
-import java.io.BufferedReader;
-import java.io.BufferedWriter;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Objects;
@@ -34,7 +34,9 @@ import java.util.function.Supplier;
 
 @Config(name = OBSOverlay.MOD_ID)
 public class OBSOverlayConfig implements ConfigData {
-    private static OBSOverlayConfig INSTANCE;
+    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+    private static volatile OBSOverlayConfig INSTANCE = new OBSOverlayConfig();
+    private transient JsonObject document;
 
     public HashMap<String, Boolean> overlayComponents = new HashMap<>();
     public HashMap<String, Boolean> autoHideComponents = new HashMap<>();
@@ -49,22 +51,55 @@ public class OBSOverlayConfig implements ConfigData {
     public boolean showTestIcon;
 
     public static void init() {
-        Path configPath = getPath();
-        Gson gson = new GsonBuilder().setPrettyPrinting().create();
-
-        if (Files.exists(configPath)) {
-            try (BufferedReader reader = Files.newBufferedReader(configPath)) {
-                OBSOverlayConfig ret = gson.fromJson(reader, OBSOverlayConfig.class);
-                INSTANCE = ret != null ? ret : new OBSOverlayConfig();
-            } catch (JsonParseException | IOException var4) {
-                OBSOverlay.LOGGER.error("Failed to load config", var4);
-                INSTANCE = new OBSOverlayConfig();
+        Path path = getPath();
+        try {
+            var data = Files.notExists(path) ? new JsonObject() : GSON.fromJson(Files.readString(path), JsonObject.class);
+            if (data == null) throw new IOException("Empty config");
+            var config = GSON.fromJson(data, OBSOverlayConfig.class);
+            config.document = data;
+            config.updateCache();
+            boolean changed = config.migrateComponents();
+            INSTANCE = config;
+            if (changed) config.save();
+        } catch (IOException | RuntimeException e) {
+            // Keep the last choices and leave unreadable settings untouched.
+            if (INSTANCE.document == null) {
+                AllDefaultOverlayComponents.WORLD.forEach(c -> INSTANCE.overlayComponents.put(c.getId(), true));
             }
-        } else {
-            INSTANCE = new OBSOverlayConfig();
+            INSTANCE.document = null;
+            OBSOverlay.LOGGER.error("Failed to load config", e);
         }
+    }
 
-        INSTANCE.updateCache();
+    private boolean migrateComponents() {
+        Boolean sneaking = overlayComponents.remove("obs_overlay.name_tag_sneaking");
+        if (Boolean.TRUE.equals(sneaking)) overlayComponents.put(AllDefaultOverlayComponents.nameTag.getId(), true);
+        boolean changed = sneaking != null;
+        changed |= autoHideComponents.remove("obs_overlay.name_tag_sneaking") != null;
+        changed |= overlayComponents.remove("obs_overlay.chest") != null;
+        changed |= autoHideComponents.remove("obs_overlay.chest") != null;
+        for (var component : AllDefaultOverlayComponents.WORLD) {
+            changed |= overlayComponents.putIfAbsent(component.getId(), component.isOverlayEnabledDefault()) == null;
+        }
+        return changed;
+    }
+
+    private void save() {
+        if (document == null) return;
+        Path path = getPath();
+        try {
+            GSON.toJsonTree(this).getAsJsonObject().asMap().forEach(document::add);
+            Files.createDirectories(path.getParent());
+            Path temp = Files.createTempFile(path.getParent(), "obs_overlay-", ".tmp");
+            try {
+                Files.writeString(temp, GSON.toJson(document));
+                Files.move(temp, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } finally {
+                Files.deleteIfExists(temp);
+            }
+        } catch (IOException | SecurityException e) {
+            OBSOverlay.LOGGER.error("Failed to save config", e);
+        }
     }
 
     private void updateCache() {
@@ -107,8 +142,10 @@ public class OBSOverlayConfig implements ConfigData {
                     .setTooltip(Component.translatable("obs_overlay.config.components_to_overlay.tooltip"));
 
             OverlayComponentRegistry.components.forEach(component -> {
+                var tooltip = component instanceof WorldOverlayComponent world ? world.tooltip()
+                        : Component.translatable("obs_overlay.component." + component.getId() + ".tooltip");
                 BooleanListEntry entry = entryBuilder.startBooleanToggle(Component.translatable("obs_overlay.component." + component.getId()), component.isOverlayEnabled())
-                        .setTooltip(Component.translatable("obs_overlay.component." + component.getId() + ".tooltip"))
+                        .setTooltip(tooltip)
                         .setDefaultValue(component.isOverlayEnabledDefault())
                         .setSaveConsumer(component::setOverlayEnabled)
                         .build();
@@ -205,19 +242,8 @@ public class OBSOverlayConfig implements ConfigData {
             builder.setShouldTabsSmoothScroll(false);
 
             builder.setSavingRunnable(() -> {
-                Path configPath = getPath();
-                Gson gson = new GsonBuilder().setPrettyPrinting().create();
-
                 config.updateCache();
-
-                try {
-                    Files.createDirectories(configPath.getParent());
-                    try (BufferedWriter writer = Files.newBufferedWriter(configPath)) {
-                        gson.toJson(config, writer);
-                    }
-                } catch (IOException e) {
-                    OBSOverlay.LOGGER.error("Failed to save config", e);
-                }
+                config.save();
             });
 
             return builder.build();

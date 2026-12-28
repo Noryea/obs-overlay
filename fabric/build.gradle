@@ -63,7 +63,7 @@ unifiedPublishing {
     project {
         displayName = "[Fabric $rootProject.supported_version] v$rootProject.mod_version"
         releaseType = "beta"
-        gameVersions = ["1.21.4"]
+        gameVersions = [rootProject.supported_version]
         gameLoaders = ["fabric"]
 
         mainPublication remapJar
